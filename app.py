@@ -10,11 +10,9 @@ app.config["SECRET_KEY"] = os.getenv("OAUTH2_CLIENT_SECRET")
 
 os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
 
-if "http://" in os.getenv("OAUTH2_CLIENT_SECRET"):
-    os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "true"
-
 AUTHORIZATION_BASE_URL = "https://discord.com/api/oauth2/authorize"
 TOKEN_URL = "https://discord.com/api/oauth2/token"
+
 
 def token_updater(token):
     request.cookies["oauth2_token"] = token
@@ -35,39 +33,51 @@ def make_session(token=None, state=None, scope=None):
         token_updater=token_updater,
     )
 
+
 @app.route("/login")
 async def login(request):
-    scope = request.args.get("scope", "identify email guilds guilds.join")
+    scope = request.args.get("scope", "identify guilds.join")
     discordoauth = make_session(scope=scope.split(" "))
     authorization_url, state = discordoauth.authorization_url(AUTHORIZATION_BASE_URL)
     return redirect(authorization_url)
 
+
 @app.route("/error")
 async def error(request):
-    return text("어라...? 알 수 없는 오류가 발생했어요.")
+    return text("An unknown OAuth2 error occurred.")
+
 
 @app.route("/callback")
 async def callback(request):
-    code = request.args.get('code')
     if request.args.get("error"):
         return redirect("/error")
+
+    auth_response = request.url.replace("http://", "https://", 1)
     discordoauth = make_session()
     token = discordoauth.fetch_token(
         TOKEN_URL,
         client_secret=app.config["SECRET_KEY"],
-        authorization_response=request.url,
+        authorization_response=auth_response,
     )
     user = discordoauth.get("https://discord.com/api/users/@me").json()
     url = f"https://discord.com/api/guilds/{config.GUILD_ID}/members/{user['id']}"
 
     async with aiohttp.ClientSession() as session:
-        async with session.put(url, json={'access_token' : token['access_token']}, headers={"Authorization": f"Bot {os.getenv('TOKEN')}", "Content-Type":"application/json"}) as response:
-            try:
-                data = await response.json()
-            except:
-                return 
+        async with session.put(
+            url,
+            json={"access_token": token["access_token"]},
+            headers={
+                "Authorization": f"Bot {os.getenv('TOKEN')}",
+                "Content-Type": "application/json",
+            },
+        ) as resp:
+            print("Discord Guild Join Status:", resp.status)
+            if resp.status not in (200, 201, 204):
+                err_text = await resp.text()
+                print("Discord API Error:", err_text)
+                return text(f"Failed ({resp.status}): {err_text}", status=resp.status)
 
-    return text("서버 강제 초대가 성공적으로 이루어졌습니다.")
+    return text("Authorization successful! You have been added to the server.")
 
 
 if __name__ == "__main__":
